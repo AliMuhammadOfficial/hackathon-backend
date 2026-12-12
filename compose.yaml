@@ -1,0 +1,44 @@
+name: alert-engine
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: engine
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-engine}
+      POSTGRES_DB: engine
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Loopback only: for an engine run outside compose and for psql on the host.
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    restart: always
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD:-engine}@db:5432/engine?sslmode=disable
+      STREAM_ENABLED: ${STREAM_ENABLED:-true}
+    depends_on:
+      - db
+    restart: always
+
+  frontend:
+    build: ./frontend
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+    restart: always
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

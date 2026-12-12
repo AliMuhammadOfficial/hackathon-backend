@@ -1,0 +1,20 @@
+# One public origin: the built page comes from /srv, every other path goes to the backend.
+# SITE_ADDRESS ":80" serves plain HTTP; a host name turns on automatic HTTPS.
+{$SITE_ADDRESS::80} {
+	@page path / /index.html /favicon.svg /assets/*
+	handle @page {
+		root * /srv
+		encode zstd gzip
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8080} {
+			# Hold the request while the backend restarts instead of answering 502:
+			# the restart check probes once, with no retry.
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
+	}
+}

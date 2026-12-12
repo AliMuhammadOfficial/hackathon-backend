@@ -1,0 +1,229 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/bricolage-grotesque";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-display: 'Bricolage Grotesque Variable', 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-display);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-well: var(--well);
+  --color-hairline: var(--hairline);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-good: var(--good);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  /* Radii are shared: 6px marks and chips, 10px every control, 14px panels and dialogs. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 14px;
+  --radius-3xl: 18px;
+  --radius-4xl: 24px;
+  --shadow-sm: var(--elevation-1);
+  --shadow-md: var(--elevation-2);
+  --shadow-lg: var(--elevation-3);
+}
+
+/* The house console palette (imperial blue), dark surfaces. Surfaces separate from the canvas with
+   soft elevation instead of outlines; rules remain only as dividers inside a surface. */
+:root {
+  color-scheme: dark;
+  --imperial-blue-50: oklch(94.83% 0.022 265.76);
+  --imperial-blue-100: oklch(89.68% 0.045 266.16);
+  --imperial-blue-200: oklch(79.2% 0.095 266.35);
+  --imperial-blue-300: oklch(69.17% 0.146 265.02);
+  --imperial-blue-600: oklch(44% 0.204 263.17);
+  --imperial-blue-700: oklch(36.16% 0.161 263.07);
+  --imperial-blue-800: oklch(27.67% 0.117 263.1);
+  --imperial-blue-900: oklch(18.78% 0.066 261.53);
+  --imperial-blue-950: oklch(15.91% 0.05 259.63);
+  --tiger-flame-400: oklch(69.78% 0.195 38.19);
+
+  --background: var(--imperial-blue-950);
+  --foreground: var(--imperial-blue-50);
+  --card: color-mix(in oklab, var(--imperial-blue-900) 65%, var(--imperial-blue-800));
+  --popover: color-mix(in oklab, var(--imperial-blue-900) 40%, var(--imperial-blue-800));
+  --muted: color-mix(in oklab, var(--imperial-blue-800) 70%, var(--imperial-blue-900));
+  --muted-foreground: color-mix(in oklab, var(--imperial-blue-100) 68%, var(--imperial-blue-700));
+  --border: color-mix(in oklab, var(--imperial-blue-800) 65%, var(--imperial-blue-700));
+  --input: var(--imperial-blue-600);
+  --primary: var(--imperial-blue-300);
+  --primary-foreground: var(--imperial-blue-950);
+  --secondary: var(--imperial-blue-800);
+  --accent: color-mix(in oklab, var(--imperial-blue-700) 60%, var(--imperial-blue-900));
+  --ring: var(--imperial-blue-300);
+  --destructive: var(--tiger-flame-400);
+  --destructive-foreground: var(--imperial-blue-950);
+  --overlay: color-mix(in oklab, black 62%, transparent);
+
+  /* A data-entry field is a well sunk into its panel, bounded by one hairline. */
+  --well: color-mix(in oklab, var(--imperial-blue-950) 70%, var(--imperial-blue-900));
+  --hairline: color-mix(in oklab, var(--imperial-blue-200) 24%, transparent);
+
+  /* Chart series, in fixed order, and status colours: validated for colour-blind separation
+     and for contrast against the card surface. */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #eb6263;
+  --chart-grid: color-mix(in oklab, var(--border) 75%, var(--card));
+  --chart-cursor: color-mix(in oklab, var(--muted-foreground) 50%, transparent);
+
+  /* Shadows barely read on dark surfaces, so raised ones also catch a faint top light. */
+  --elevation-inset: inset 0 1px 0 color-mix(in srgb, var(--imperial-blue-200) 9%, transparent);
+  --elevation-1:
+    var(--elevation-inset), 0 1px 2px color-mix(in srgb, black 14%, transparent),
+    0 1px 3px color-mix(in srgb, black 12%, transparent);
+  --elevation-2:
+    var(--elevation-inset), 0 1px 2px color-mix(in srgb, black 16%, transparent),
+    0 4px 12px color-mix(in srgb, black 18%, transparent);
+  --elevation-3:
+    var(--elevation-inset), 0 2px 4px color-mix(in srgb, black 18%, transparent),
+    0 10px 28px color-mix(in srgb, black 28%, transparent);
+
+  --control-height: 40px;
+  --control-height-sm: 36px;
+  --motion-fast: 0.18s;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    /* Scroll areas inside panels get a thin, quiet bar instead of the system one. */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--imperial-blue-200) 28%, transparent) transparent;
+  }
+  html {
+    @apply font-sans;
+    color-scheme: dark;
+    scrollbar-gutter: stable;
+  }
+  /* The gutter is already reserved, so the margin a select or dialog adds while open would shift the page. */
+  body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-size: 15px;
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  /* One focus treatment for everything that is not a field: a single ring, set off from the element. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled):not([aria-disabled='true']),
+  [role='option']:not([data-disabled]),
+  [role='tab']:not([data-disabled]),
+  summary {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* The single definition of a field surface. One boundary per state: a hairline at rest, and a
+     ring that replaces it on hover, focus, open or invalid. Nothing else draws a border or outline. */
+  .control {
+    height: var(--control-height);
+    min-width: 0;
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    color: var(--foreground);
+    outline: none;
+    transition:
+      box-shadow var(--motion-fast) ease,
+      background-color var(--motion-fast) ease;
+  }
+  /* :where keeps this as light as the rules below, so focus and invalid win while the pointer rests on the field. */
+  .control:hover:where(:not(:disabled, [aria-disabled='true'])) {
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ring) 70%, transparent);
+  }
+  .control:focus-visible,
+  .control:focus-within,
+  .control[data-state='open'] {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--ring);
+  }
+  .control[aria-invalid='true'],
+  .control:has([aria-invalid='true']) {
+    box-shadow: inset 0 0 0 2px var(--destructive);
+  }
+  .control:disabled,
+  .control[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .control-sm {
+    height: var(--control-height-sm);
+  }
+  /* .control owns the focus treatment of everything inside it. */
+  .control *:focus-visible {
+    outline: none;
+  }
+
+  /* A panel: card surface on the canvas, soft elevation, no outline. */
+  .panel {
+    min-width: 0;
+    border-radius: var(--radius-2xl);
+    background: var(--card);
+    box-shadow: var(--elevation-1);
+  }
+
+  /* Small uppercase utility label. */
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

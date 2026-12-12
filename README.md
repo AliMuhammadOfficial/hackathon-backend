@@ -1,161 +1,236 @@
-# Backend track: alert engine
+# Alert engine
 
-> Dec 12, 2026
+Users post rules; the engine checks them against live Twelve Data prices, the candles it builds from
+those prices, daily candles and fundamentals, and records one alert each time a rule becomes true.
+Built for the Twelve Data backend hackathon of 12 December 2026. The task is in
+[docs/brief.md](docs/brief.md).
 
-Build an alert engine in Go for hundreds of traders: they describe events, the engine watches the market and notifies each of them exactly once. The task is deliberately bigger than 7 hours: the winner is whoever scores the most points for levels that work as intended.
+- `backend/`: the engine. Go 1.27, one binary (`alertengine serve`), PostgreSQL 17.
+- `frontend/`: the page for traders, served at `/` next to the API.
+- `GET /openapi.json` describes every endpoint and the rule schema for people and agents. The document
+  is `backend/app/platform/httpx/openapi.json`; a test fails when a route is missing from it.
 
-## Data
+## Run it
 
-Twelve Data key: REST and WebSocket, 610 credits per minute for the whole engine. [Documentation](https://twelvedata.com/docs).
+With Docker:
 
-- **Stream:** any instruments via [WebSocket](https://twelvedata.com/docs/websocket/ws-real-time-price), checked on every tick. On Saturday only forex and crypto trade, so that's what we test on.
-- **Daily data:** any instruments on daily candles, plus fundamentals for stocks and funds. We test via `backtest` over the last 30 trading days. Only closed candles count, and a trading day is a day with a daily candle from the API for that symbol: for stocks that's US trading days, for crypto and forex every calendar day.
-
-Every call to any endpoint costs 1 credit, including fundamentals and analyst data.
-
-## Rule
-
-Condition: `all` (AND), `any` (OR), or a comparison `left op right`, nested to any depth.
-
-| Operand | Meaning |
-| --- | --- |
-| `{"value": 1.085}` | constant |
-| `{"price": {}}` | stream: price of the latest tick; daily rules: close of the latest daily candle |
-| `{"indicator": {"name": "rsi", "interval": "5min", "time_period": 14}}` | any API indicator with its parameters; percentage change over a window is `roc` |
-| `{"field": "statistics.valuations_metrics.trailing_pe"}` | fundamentals: the endpoint and the path in its response |
-
-`field` works the same for any endpoint: `statistics`, `earnings`, `income_statement`, `balance_sheet` and so on. A number in the path is an array index, and `0` is the first element, which for reports is the latest one: `earnings.earnings.0.surprise_prc`, `income_statement.income_statement.1.sales`. A `field` is the current value, so in `backtest` it's the same for every day of the window. If the path doesn't exist for a symbol, for example `earnings` for an ETF, every comparison with it is false.
-
-Operators: `gt`, `gte`, `lt`, `lte` compare current values. `crosses_above` and `crosses_below` are true only at the moment of crossing: on the previous tick or candle `left ≤ right`, on this one `left > right` (and the reverse). Indicators are computed on closed candles, `price` on the tick.
-
-Intervals we test: `1min`, `5min`, `1h` on the stream, `1day` in daily rules. Others are up to you. For an unsupported interval the engine returns `400` with a reason.
-
-```json
-{
-  "name": "EUR/USD above 1.085 with low RSI",
-  "symbols": ["EUR/USD"],
-  "condition": {"all": [
-    {"left": {"price": {}}, "op": "crosses_above", "right": {"value": 1.085}},
-    {"left": {"indicator": {"name": "rsi", "interval": "5min", "time_period": 14}}, "op": "lt", "right": {"value": 40}}
-  ]}
-}
+```sh
+cp .env.example .env            # set TD_API_KEY; set POSTGRES_PASSWORD before the first start
+docker compose up -d --build    # page and API on http://localhost
 ```
 
-A rule fires when its condition becomes true, and fires again only after it has been false. One firing means exactly one alert, including after a restart. `triggered_at` is the time of the tick or candle, not the moment of detection.
+- Other ports: `HTTP_PORT=8088 HTTPS_PORT=8443 docker compose up -d --build`.
+- HTTPS: set `SITE_ADDRESS` in `.env` to the public host name. Caddy then gets a certificate itself.
+- Deploy to a VM that has Docker: set `DEPLOY_HOST=user@host` in `.env`, then `scripts/deploy.sh all`
+  (or `backend`, or `frontend`). Volumes are never touched.
+- A Twelve Data key allows few WebSocket connections. Run one engine per key with the stream on, and
+  start any other stack with `STREAM_ENABLED=false`.
 
-## Engine API
+The backend alone, against the compose database:
 
-| Request | What it does |
-| --- | --- |
-| `POST /users/{user_id}/rules` | create a rule, `201 {"rule_id"}` or `400` with a reason |
-| `GET /users/{user_id}/rules` | list rules |
-| `DELETE /users/{user_id}/rules/{rule_id}` | delete a rule |
-| `GET /users/{user_id}/alerts?since=` | alerts: `alert_id`, `rule_id`, `symbol`, `triggered_at`, `detected_at`, `values` |
-| `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` | what would have fired over the last N trading days: `{"alerts": [{"symbol", "triggered_at", "values"}]}` |
-| `POST /eval/ticks` | feed our own ticks into the engine, see below |
-
-### Eval ticks
-
-We use `POST /eval/ticks` to check stream rules against a reference exactly, on ticks we choose. The engine must handle these ticks the same way as ticks from WebSocket: same candles, indicators, rule checks and alerts. A separate code path defeats the purpose.
-
-```json
-{"ticks": [
-  {"symbol": "EVAL:A", "price": 1.0849, "timestamp": "2026-12-12T15:00:00.120Z"},
-  {"symbol": "EVAL:A", "price": 1.0852, "timestamp": "2026-12-12T15:00:00.480Z"}
-]}
+```sh
+docker compose up -d db
+cd backend
+set -a; . ../.env; set +a       # TD_API_KEY
+export DATABASE_URL='postgres://engine:engine@localhost:5432/engine?sslmode=disable'
+go run . serve                  # API on :8080; the schema is applied at start
 ```
 
-- Symbols starting with `EVAL:` exist only for this endpoint: they never subscribe to WebSocket, get ticks only from here, and have no warm-up from `/time_series`. Rules on them are created through the normal API.
-- Time for `EVAL:` symbols is driven by tick timestamps, not the wall clock. A candle closes when the first tick of the next interval arrives. `triggered_at` is the timestamp of the tick that fired the rule.
-- Ticks for one symbol come in timestamp order. An out-of-order tick returns `400` with a reason.
-- Respond `200 {"accepted": N}` only after every tick in the request has been checked against rules and its alerts are saved, so we can read `/alerts` right away.
-- State for `EVAL:` symbols survives a restart like everything else.
-- We send `Authorization: Bearer <token>` with a token we give you in the morning. Without it, the endpoint returns `401`.
+Settings are flags of `serve` or environment variables; a flag wins.
 
-Eval ticks don't replace the live stream: level 2 still needs prices from WebSocket.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | none, required | PostgreSQL URL |
+| `TD_API_KEY` | none, required | Twelve Data key. It travels only in request headers. |
+| `ADDR` | `:8080` | HTTP listen address |
+| `CREDITS_PER_MINUTE` | `610` | REST credits the engine may spend in one clock minute |
+| `STREAM_ENABLED` | `true` | Keep the Twelve Data WebSocket open |
+| `WS_MAX_SYMBOLS` | `500` | Most symbols subscribed at once |
 
-### Response formats
+Checks:
 
-Our checks parse exactly these shapes. Times are RFC 3339 in UTC, for example `2026-12-12T15:00:00.480Z`.
-
-`POST /eval/ticks`:
-
-```json
-{"accepted": 2}
+```sh
+sh backend/scripts/check.sh                 # gofmt, go vet, golangci-lint (default settings), go test -race, in Docker
+python evals/run_evals.py --cases evals/public_cases.json --url http://localhost
+scripts/restart_check.sh http://localhost   # stream evals, kill -9, relaunch, after-restart evals
+cd backend && go run . loadtest --url http://localhost   # 5,000 rules and 100,000 eval ticks, checked against a reference
 ```
 
-A request is all or nothing: on `400` no tick from it is applied.
+## Choices the brief leaves open
 
-Any `400` or `401`:
-
-```json
-{"error": "ticks[3]: EVAL:A timestamp 2026-12-12T15:00:00.100Z is before the previous tick"}
-```
-
-`GET /users/{user_id}/alerts?since=2026-12-12T15:00:00Z` returns alerts whose `detected_at` is at or after `since`, oldest first:
-
-```json
-{"alerts": [
-  {"alert_id": "a1", "rule_id": "r1", "symbol": "EVAL:A",
-   "triggered_at": "2026-12-12T15:00:00.480Z", "detected_at": "2026-12-12T15:04:10.012Z",
-   "values": {"price": 1.0852}}
-]}
-```
-
-`values` holds the operand values at the moment of firing, in any shape you like; we don't grade it.
-
-`GET /users/{user_id}/rules`:
-
-```json
-{"rules": [{"rule_id": "r1", "name": "...", "symbols": ["EVAL:A"], "condition": {}}]}
-```
-
-`GET /users/{user_id}/rules/{rule_id}/backtest?days=30`, with `triggered_at` set to the candle's date:
-
-```json
-{"alerts": [{"symbol": "AAPL", "triggered_at": "2026-11-11", "values": {"price": 355.63}}]}
-```
-
-AI agents will use this API too, not just people. Make it easy for them: consistent JSON, `400` reasons that say exactly what to fix, and a machine-readable description of the endpoints and rule schema (for example, OpenAPI).
+- `POST /eval/ticks` is public, as the brief asks: no token. It takes ticks of `EVAL:` symbols only, so
+  nobody can feed a price into a live symbol.
+- A rule that mixes a stream interval with a `1day` indicator or a `field` is refused with `400` and a
+  reason. The two halves live on different clocks, and a rule that silently used a stale daily value on
+  every tick would be worse than no rule.
+- `price` goes with either kind: the latest tick in a stream rule, the daily close in a daily rule.
+- An indicator with several lines takes `output`. Without it the rule uses the first line of the API
+  response: `macd` for `macd`, `upper_band` for `bbands`. An unknown `output` is a `400` that lists the
+  lines the indicator has.
+- A stream rule fires when its condition goes from false to true. A rule that is already true when it
+  is created fires on its first tick.
+- Intervals on the stream: `1min`, `5min`, `15min`, `30min`, `1h`. Daily rules: `1day`. Anything else
+  is a `400`.
 
 ## Levels
 
-Each level has its own points, in any order. A level counts only if it fully passes our check: "partly works" scores 0. Level 1 or 2 is required.
+Checked on 12 December 2026 against the compose stack on a laptop, after the organisers' last change to
+the brief (`POST /eval/ticks` without a token). The same checks on the public URL are still to run. Each
+line says what the check was.
 
-1. **Daily data:** rules on price and indicators via REST, `all`/`any`, `backtest`.
-2. **Stream:** prices from WebSocket (polling REST doesn't count), price rules, one alert per crossing, API reachable at a public URL.
-3. **Restart:** after `kill -9` and relaunch, rules are still there, alerts don't repeat, the stream recovers within 30 s.
-4. **Indicators on the stream:** the engine builds candles from ticks itself, computes indicators incrementally and warms them up from `/time_series`. Price-based indicators only: `sma`, `ema`, `rsi`, `macd`, `bbands`, `roc` (forex has no volume in the stream). Values match the API on the same candles within 0.5%.
-5. **Stream at scale:** hundreds of users, thousands of rules, the whole market. A tick checks only the rules for its own symbol, memory is bounded, latency is under 1 s.
-6. **Fundamentals** in daily rules.
-7. **Thousands of instruments under load:** hundreds of users with daily rules stay within the credit limit. Daily prices are from the last trading day, fundamentals are no older than one day. On `429` (the minute's credits are used up) the engine waits for the next minute instead of retrying right away.
-8. **News and earnings:** daily rules on earnings from `/earnings` through `field`, for example `earnings.earnings.0.surprise_prc`, and an alert when a symbol gets fresh news from the API. How a news rule is written is up to you, but it goes through the same rules API and fires once per news item.
-9. **UI.** A thoughtful UI matters: it should be convenient for traders to use, not a raw form on top of the API. Creating a rule, seeing what's active and what has fired should be quick and obvious.
+| Level | State | Check |
+| --- | --- | --- |
+| 1 Daily data | passes locally | public evals: validation 8/8, CRUD 5/5, daily 13/13 |
+| 2 Stream | passes locally, public URL pending | public evals: stream 9/9 on live WebSocket prices; eval ticks with no token checked by our own script |
+| 3 Restart | passes locally | `scripts/restart_check.sh`: restart 3/3 after `kill -9` |
+| 4 Indicators on the stream | passes our own checks locally | see below; the public evals have no case for it |
+| 5 Stream at scale | passes our own check locally | load test, see below |
+| 6 Fundamentals | passes locally | public evals: fundamentals 3/3 |
+| 7 Instruments under load | not done | the credit gate, the `429` wait and the durable cache exist; a daily worker, batching and priorities do not |
+| 8 News and earnings | not done | earnings fields work through `field`; news rules do not exist |
+| 9 UI | built | see [Frontend](#frontend) |
 
-On equal points, code quality decides, then latency.
+Level 4. The six indicators are checked against rows the API returned (`backend/app/indicator/seed_test.go`)
+and, with `go test -tags live ./app/indicator/`, against the API itself on 1,000 candles of `BTC/USD`:
+all six stay within 0.5%. Over HTTP, an eval-tick run with `kill -9` in the middle gives the same eleven
+indicator values and the same crossings as a reference, and a rule on `sma(1min, 5)` of `BTC/USD` carried
+the mean of the five closed candles before its tick.
 
-## Code
+Level 5. `alertengine loadtest` creates 300 users with 5,000 rules over 1,000 symbols, posts 100,000
+ticks and compares every alert with its own evaluation of the same rules: 35,699 expected, 35,699
+received, none missing, none extra, in each of four runs. On a laptop a request of 1,000 ticks took 66
+to 144 ms at the median and 0.35 to 0.7 s at worst, depending on what else the laptop was doing, and the
+heap went from 3 MiB to 15 MiB and back to 5 MiB. The reference shares the engine's evaluator, so the
+run proves routing, state and ordering under load, not the meaning of the operators; the unit tests and
+the public evals cover that.
 
-In review we look at reliability and correctness under load; on equal points, this decides.
+## How rules are found for a tick
 
-Just as important, the code should be easy to extend: a new operand, operator or data source is added in one place without touching the rest. Fewer levels on a foundation like that beats more levels on code that will need rewriting. But no "for the future" abstractions that do nothing today.
+`rule.Index` (`backend/app/rule/index.go`) holds the stream rules in memory in a map from symbol to
+its rules. A tick looks up its own symbol and evaluates only those rules. Daily rules are never in the
+index. The index is filled from PostgreSQL at start and changed in the same critical section as the
+database write of a create or delete, so it never differs from the table.
 
-This is how we write, and it's a plus:
+Indicators follow the same idea. A series of candles exists per symbol and interval only while a rule
+reads it, and a closing candle updates only the indicators of that pair. Rules that use the same
+indicator with the same parameters share one instance.
 
-- Domain layout: `app/<domain>/{controller,service,repository,worker}`. `main.go` has no logic; run modes are cobra commands.
-- `gin.New()` with an explicit middleware chain.
-- `log/slog`.
-- Standard library before dependencies. Tests use `testing`, no testify or mock generators.
-- `go test -race`, `gofmt` and `golangci-lint` with default settings pass with no errors.
+The WebSocket subscription is the set of symbols in the index. A symbol is subscribed when its first
+rule arrives and released when its last rule goes.
 
-## Evaluation
+## How duplicate alerts are prevented
 
-A script creates users and rules through the API during the day and after 19:12, then compares alerts against a reference on the same stream: misses, extras, duplicates, latency. At the demo: `kill -9` and restart. Our engineers read the code.
+- **One alert per crossing.** `rule_state` holds, per rule and symbol, whether the condition was true at
+  the last tick. An alert fires only when it goes from false to true (`rule.Transition`). While it stays
+  true nothing fires; once it is false the rule is armed again.
+- **One transaction per batch.** Every tick, from the WebSocket or from `POST /eval/ticks`, goes through
+  `stream.Service.Process`. The alerts of a batch, the new `rule_state`, the last tick of each symbol and
+  the indicator states are written in one PostgreSQL transaction. After `kill -9` the engine loads that
+  state and continues from the last committed batch: a rule that had fired is still marked as fired.
+- **Memory never runs ahead of the database.** If a batch cannot be saved the engine stops, and the
+  restart begins from the last commit.
+- **One batch at a time.** The engine mutex orders ticks, rule creation and rule deletion, so two ticks
+  of one symbol are never evaluated at once.
+- **Old ticks.** A WebSocket tick older than the last one of its symbol is skipped; an eval tick older
+  than the last one is refused with `400` and nothing of its request is applied.
+- **Deleted rules.** Deleting a rule removes its state, and when it was the last rule of a symbol also
+  the symbol's last tick, so a rule created later cannot cross from a stale price.
 
-**Public evals.** [`evals/`](evals/) has public test cases and `run_evals.py`, a script you can point at your engine as often as you like. It covers validation, CRUD, daily backtests, the stream and restart. We grade with a larger hidden set of the same kinds of checks: other symbols, other operators, deeper nesting. Build for the general case, not just the public cases. A level counts if it passes its hidden checks.
+## How credits are spent
 
-## Submission
+Every REST call goes through one client (`backend/app/twelvedata/client.go`) with one gate.
 
-Solo, Go, AI allowed. By 19:12: a public HTTPS URL, the repository and a README (how to run it, which levels you completed, how rules are found for a tick, how duplicate alerts are prevented, how credits are spent). Demo at 19:45, no slides.
+- **Limit.** At most `CREDITS_PER_MINUTE` calls start in one clock minute. A call that finds the minute
+  spent waits for the next minute. The API's `Api-Credits-Left` header corrects the count, which also
+  covers another program on the same key.
+- **`429`.** The minute is marked as spent for every caller. The refused call waits until two seconds
+  into the next minute and is tried once more. Nothing retries right away.
+- **Cache.** Every answer of the daily path, "no data" answers included, is kept in memory and in the
+  `td_cache` table until the next 00:00 UTC. The same backtest again, also after a restart, costs nothing.
+- **What costs credits.**
+  - A backtest: one `/time_series` call per symbol, one call per indicator and symbol, and one call per
+    fundamentals endpoint and symbol. Operands that ask the same question share the answer.
+  - A live indicator: one `/time_series` call of 1,000 candles per symbol and interval when the first
+    rule on it is created, and again after each reconnect of the socket. While the API has not yet
+    published the last closed candle the call is repeated every 5 seconds, at most 8 times. A failed call
+    is retried after 30 seconds, doubling up to 15 minutes; rules on that indicator wait meanwhile.
+  - A chart: `GET /candles` makes at most one call per symbol and interval per minute.
+  - Prices come over the WebSocket and cost no credits. `EVAL:` symbols are never sent to Twelve Data.
+- **Seeing it.** `GET /stats` shows the limit, the credits used this minute and the last 30 minutes.
 
-Also send the full transcripts of your AI sessions, as they are: we'll study how people build with AI. They don't affect your score. Send only sessions about the task, and remove nothing but secrets and personal messages. We use them internally and don't publish them. How to export them is in [`ai-transcripts-export.md`](ai-transcripts-export.md). Some tools only keep a conversation if you export it before you close it, so read it now.
+## Where to extend
+
+| To add | Change |
+| --- | --- |
+| An operator | one entry in `operators`, `backend/app/rule/eval.go` |
+| An operand | one entry in `operandParsers`, `backend/app/rule/parse.go`, and its value in the source that can supply it: `tickSource` in `backend/app/stream/service.go`, `source` in `backend/app/daily/walk.go` |
+| A stream indicator | one entry in `registry`, `backend/app/indicator/indicator.go`: parameters, outputs, constructor. Validation, candles and persistence read the registry. |
+| A stream interval | one entry in `StreamIntervals`, `backend/app/rule/model.go` |
+| A daily indicator | nothing: any Twelve Data indicator works by name with its API parameters. Its output names are in `backend/app/rule/indicators.json`. |
+| A fundamentals field | nothing: `{"field": "<endpoint>.<path>"}` reads any number in the answer of any symbol endpoint, for example `statistics.valuations_metrics.trailing_pe` or `earnings.earnings.0.eps_actual` |
+| A source of ticks | call `stream.Service.Process`; the WebSocket worker and `POST /eval/ticks` are its two callers |
+| An endpoint | a controller in its domain package, registered in `backend/cmd/serve.go` and described in `openapi.json` |
+
+## Frontend
+
+- The page is in `frontend/`: one page built with Vite, React, TypeScript, Tailwind, shadcn components
+  and Recharts. It calls only the API of the brief on its own origin, so there is no CORS code and no
+  token in the browser.
+- With the compose stack the page is built into its own image (`frontend/Dockerfile`) and served at `/`
+  next to the API.
+- Local development against a running engine:
+  `cd frontend && pnpm install && BACKEND_URL=http://localhost:8088 pnpm dev`. The dev server forwards
+  `/users`, `/stats`, `/candles` and `/healthz` to the engine.
+- Without an engine: `pnpm dev:mock` answers the API from memory and marks the page "Mock data".
+- New rule: templates, a symbol picker with suggestions and free text, a condition tree (all/any groups,
+  price, number, indicator and fundamentals operands), a plain-English preview, the rule JSON, and the
+  engine's `400` reason beside the form. Enter creates the rule.
+- Active rules: kind, symbols, condition in plain English, alert count and last fired, with backtest,
+  copy into the builder and delete.
+- Alerts: polls `/alerts?since=` every 2 seconds, newest first, a toast per alert, filters by rule and
+  symbol.
+- Charts: price of the selected rule with its level and a marker per alert; the backtest as daily closes
+  with trigger markers; alerts in the last hour by rule; API credits per minute against the limit; ticks
+  per second. Summary tiles show active rules, alerts fired, stream state and credits.
+- `/stats` and `/candles` are optional for the page: when one answers 404 its tiles or charts are left
+  out and the rest works.
+- Checks: `pnpm exec tsc -b`, `pnpm lint`, `pnpm test` and `pnpm build`. The create, alert, backtest,
+  reload and delete flow was run in headless Chrome against the real engine with no console errors, at
+  desktop width and at 360 px.
+
+More in [frontend/README.md](frontend/README.md).
+
+## Layout
+
+```text
+backend/
+  main.go              no logic: it runs the cobra root command
+  cmd/                 commands: serve, loadtest
+  app/rule/            rule model, parser, evaluator, index, rules API
+  app/stream/          Process, candles and indicators on ticks, WebSocket worker, POST /eval/ticks
+  app/indicator/       incremental sma, ema, rsi, macd, bbands, roc
+  app/daily/           daily candles, API indicators, fundamentals, backtest, GET /candles
+  app/alert/           alert storage and GET /users/{user_id}/alerts
+  app/stats/           GET /stats
+  app/twelvedata/      REST client with the credit gate, WebSocket client
+  app/platform/        config (settings), httpx (router, errors, OpenAPI), store (PostgreSQL, migrations)
+frontend/              the page
+evals/                 the organisers' public cases and runner
+scripts/               deploy.sh, restart_check.sh
+docs/brief.md          the task
+TASKS.md               the build checklist with the check notes
+```
+
+## Known limits
+
+- Symbols match exactly as written: `BTC/USD`, not `btc/usd`.
+- Live prices arrive with timestamps floored to the minute. `triggered_at` of a live alert is therefore
+  the start of its minute, and `detected_at` can be up to 60 seconds later whatever the engine does.
+- Daily rules are evaluated by `backtest` only. Nothing evaluates them in the background at the daily
+  close; that belongs to level 7.
+- The engine builds its candles on multiples of the interval in UTC. That is the API's grid for crypto
+  and forex and for stocks up to 30 minutes; the API starts the hourly candles of US stocks on the half
+  hour, so `1h` indicators on stocks can differ from it.
+- A live indicator starts from 1,000 candles of history, so a period above 1,000 has no value until
+  ticks have built the rest.
+- One engine process: the engine mutex and the single WebSocket connection assume it.

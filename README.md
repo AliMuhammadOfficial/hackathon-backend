@@ -226,6 +226,10 @@ TASKS.md               the build checklist with the check notes
 - Symbols match exactly as written: `BTC/USD`, not `btc/usd`.
 - Live prices arrive with timestamps floored to the minute. `triggered_at` of a live alert is therefore
   the start of its minute, and `detected_at` can be up to 60 seconds later whatever the engine does.
+- `detected_at` is the server clock, raised to the tick's time when a tick is stamped up to 5 seconds
+  ahead of it, so that it is never before `triggered_at`. An alert can therefore carry a `detected_at`
+  a few seconds before that of an alert saved earlier. A client that moves `since` forward should step
+  back 5 seconds and drop repeats by `alert_id`, as the page does.
 - Daily rules are evaluated by `backtest` only. Nothing evaluates them in the background at the daily
   close; that belongs to level 7.
 - The engine builds its candles on multiples of the interval in UTC. That is the API's grid for crypto

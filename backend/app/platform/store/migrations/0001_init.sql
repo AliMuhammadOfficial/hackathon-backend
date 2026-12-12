@@ -24,8 +24,6 @@ CREATE TABLE rule_state (
 
 -- One row per alert, written in the same transaction as the rule_state change
 -- that caused it: that is what keeps an alert exactly-once across a restart.
--- dedupe_key is set where the alert has a natural key of its own (a daily
--- candle, a news item) and is NULL for tick alerts.
 CREATE TABLE alerts (
     seq          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     alert_id     TEXT   NOT NULL UNIQUE,
@@ -34,8 +32,7 @@ CREATE TABLE alerts (
     symbol       TEXT   NOT NULL,
     triggered_at BIGINT NOT NULL, -- time of the tick or candle
     detected_at  BIGINT NOT NULL, -- server clock when the engine saw it
-    vals         JSONB  NOT NULL, -- "values" in the API, which is a reserved word in SQL
-    dedupe_key   TEXT   UNIQUE
+    vals         JSONB  NOT NULL  -- "values" in the API, which is a reserved word in SQL
 );
 CREATE INDEX alerts_by_user ON alerts (user_id, detected_at, seq);
 

@@ -1,5 +1,6 @@
 // Package alert stores the alerts the engine raised and serves them to their
-// users.
+// users. It has no service: there is no logic beyond storing and listing, so
+// the controller reads the repository directly.
 package alert
 
 import (
@@ -18,7 +19,6 @@ type Alert struct {
 	TriggeredAt int64 // unix nanoseconds: the time of the tick or candle that fired the rule
 	DetectedAt  int64 // unix nanoseconds: the server clock when the engine saw it
 	Values      map[string]float64
-	DedupeKey   string // set where the firing has a natural key (a daily candle); "" for a tick
 }
 
 // Repository reads and writes the alerts table.
@@ -34,7 +34,6 @@ func NewRepository(db *sql.DB) *Repository {
 // Insert writes alerts in tx, in order, in one statement. It takes the
 // transaction from its caller because an alert is committed together with
 // the rule state change that caused it: that is what makes it exactly-once.
-// An alert whose DedupeKey is already stored is left out.
 func (r *Repository) Insert(ctx context.Context, tx *sql.Tx, alerts []Alert) error {
 	if len(alerts) == 0 {
 		return nil
@@ -42,7 +41,7 @@ func (r *Repository) Insert(ctx context.Context, tx *sql.Tx, alerts []Alert) err
 	n := len(alerts)
 	ids, users, rules, symbols := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	triggered, detected := make([]int64, n), make([]int64, n)
-	vals, keys := make([]string, n), make([]string, n)
+	vals := make([]string, n)
 	for i, a := range alerts {
 		encoded, err := json.Marshal(a.Values)
 		if err != nil {
@@ -53,17 +52,16 @@ func (r *Repository) Insert(ctx context.Context, tx *sql.Tx, alerts []Alert) err
 		}
 		ids[i], users[i], rules[i], symbols[i] = a.ID, a.UserID, a.RuleID, a.Symbol
 		triggered[i], detected[i] = a.TriggeredAt, a.DetectedAt
-		vals[i], keys[i] = string(encoded), a.DedupeKey
+		vals[i] = string(encoded)
 	}
 	// ORDER BY n: seq, which breaks ties in the list, follows the order given.
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO alerts (alert_id, user_id, rule_id, symbol, triggered_at, detected_at, vals, dedupe_key)
-		SELECT a, u, r, s, t, d, v::jsonb, NULLIF(k, '')
-		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::bigint[], $7::text[], $8::text[])
-		     WITH ORDINALITY AS x(a, u, r, s, t, d, v, k, n)
-		ORDER BY n
-		ON CONFLICT (dedupe_key) DO NOTHING`,
-		ids, users, rules, symbols, triggered, detected, vals, keys)
+		INSERT INTO alerts (alert_id, user_id, rule_id, symbol, triggered_at, detected_at, vals)
+		SELECT a, u, r, s, t, d, v::jsonb
+		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::bigint[], $7::text[])
+		     WITH ORDINALITY AS x(a, u, r, s, t, d, v, n)
+		ORDER BY n`,
+		ids, users, rules, symbols, triggered, detected, vals)
 	if err != nil {
 		return fmt.Errorf("insert %d alerts: %w", n, err)
 	}

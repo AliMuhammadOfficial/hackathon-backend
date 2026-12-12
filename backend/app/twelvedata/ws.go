@@ -31,25 +31,20 @@ const (
 	wsActionHeartbeat   = "heartbeat"
 )
 
-// WSSymbol is one entry of the success and fails lists of a status reply.
-// Unknown fields of the real frames are ignored.
+// WSSymbol is one entry of the fails list of a status reply. Unknown fields of
+// the real frames are ignored.
 type WSSymbol struct {
-	Symbol   string `json:"symbol"`
-	Exchange string `json:"exchange"`
-	Type     string `json:"type"`
+	Symbol string `json:"symbol"`
 }
 
 // WSEvent is one decoded frame. Which fields are set depends on Event:
 // "price" fills Symbol, Price and Timestamp; "subscribe-status" and
-// "unsubscribe-status" fill Status, Success and Fails (either may be null on
-// the wire); "heartbeat" fills Status.
+// "unsubscribe-status" fill Fails (it may be null on the wire).
 type WSEvent struct {
 	Event     string     `json:"event"`
 	Symbol    string     `json:"symbol"`
-	Status    string     `json:"status"`
 	Price     float64    `json:"price"`
 	Timestamp int64      `json:"timestamp"` // unix seconds
-	Success   []WSSymbol `json:"success"`
 	Fails     []WSSymbol `json:"fails"`
 }
 

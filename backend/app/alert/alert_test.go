@@ -168,20 +168,3 @@ func TestInstantsHaveExactlyThreeFractionalDigits(t *testing.T) {
 		}
 	}
 }
-
-func TestInsertKeepsOneAlertPerDedupeKey(t *testing.T) {
-	db := openDB(t)
-	repo := NewRepository(db)
-	daily := Alert{ID: "d1", UserID: "u", RuleID: "r", Symbol: "AAPL", TriggeredAt: 1, DetectedAt: 1, DedupeKey: "r|AAPL|2026-12-11"}
-	insert(t, db, repo, daily)
-	again := daily
-	again.ID = "d2"
-	insert(t, db, repo, again, Alert{ID: "t1", UserID: "u", DetectedAt: 2}, Alert{ID: "t2", UserID: "u", DetectedAt: 3})
-
-	if got := ids(listed(t, repo, "u", "")); !equal(got, []string{"d1", "t1", "t2"}) {
-		t.Errorf("got %v, want the daily alert once and both tick alerts", got)
-	}
-	if n, err := repo.Count(context.Background()); err != nil || n != 3 {
-		t.Errorf("Count = %d, %v, want 3", n, err)
-	}
-}

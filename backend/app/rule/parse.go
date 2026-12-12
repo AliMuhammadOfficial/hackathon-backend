@@ -140,6 +140,11 @@ func ParseCondition(raw json.RawMessage) (*Node, Kind, error) {
 	return root, KindStream, nil
 }
 
+// MaxSymbolLen is the longest symbol a rule or a tick may name, in bytes. A
+// symbol is a primary key in PostgreSQL, which refuses keys of a few thousand
+// bytes; no market symbol comes near this.
+const MaxSymbolLen = 128
+
 // parseSymbols reads a non-empty array of non-empty strings, trimmed and
 // de-duplicated, in the order posted.
 func parseSymbols(raw json.RawMessage) ([]string, error) {
@@ -157,6 +162,9 @@ func parseSymbols(raw json.RawMessage) ([]string, error) {
 		symbol = strings.TrimSpace(symbol)
 		if symbol == "" {
 			return nil, invalid(path, "must not be empty")
+		}
+		if len(symbol) > MaxSymbolLen {
+			return nil, invalid(path, "must be at most %d bytes", MaxSymbolLen)
 		}
 		if !slices.Contains(symbols, symbol) {
 			symbols = append(symbols, symbol)

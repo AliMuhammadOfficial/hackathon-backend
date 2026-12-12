@@ -108,6 +108,7 @@ func TestParse(t *testing.T) {
 		{"price with content", body(priceGt(`{"price":{"a":1}}`)), "condition.left.price:", ""},
 		{"symbols are trimmed and de-duplicated", `{"symbols":[" AAPL","AAPL","aapl"],"condition":` + priceGt(`{"price":{}}`) + `}`, "", KindStream},
 		{"symbol of spaces", `{"symbols":["  "],"condition":` + priceGt(`{"price":{}}`) + `}`, "symbols[0]:", ""},
+		{"a symbol too long to keep", `{"symbols":["` + strings.Repeat("A", MaxSymbolLen+1) + `"],"condition":` + priceGt(`{"price":{}}`) + `}`, "symbols[0]:", ""},
 		{"missing condition", `{"symbols":["A"]}`, "condition:", ""},
 		{"missing symbols", `{"condition":` + priceGt(`{"price":{}}`) + `}`, "symbols:", ""},
 		{"name is not a string", `{"name":1,"symbols":["A"],"condition":` + priceGt(`{"price":{}}`) + `}`, "name:", ""},

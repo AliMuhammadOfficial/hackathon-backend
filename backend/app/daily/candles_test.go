@@ -1,6 +1,7 @@
 package daily
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,6 +80,26 @@ func TestChartAnswersAreReusedForAMinute(t *testing.T) {
 	}
 	if n := api.total(); n != 2 {
 		t.Fatalf("%d calls, want 2 once the minute has passed", n)
+	}
+}
+
+func TestChartEntryExpiresAfterTheFetchNotBefore(t *testing.T) {
+	c := &chartCache{entries: make(map[string]*chartEntry)}
+	now := testNow
+	clock := func() time.Time { return now }
+	calls := 0
+	fetch := func(context.Context) ([]Candle, error) {
+		calls++
+		now = now.Add(2 * chartTTL) // the fetch waited longer than the TTL for credits
+		return nil, nil
+	}
+	for range 2 {
+		if _, err := c.get(t.Context(), "k", clock, fetch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("%d fetches, want the first answer to be reused", calls)
 	}
 }
 

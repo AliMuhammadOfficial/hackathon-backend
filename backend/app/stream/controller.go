@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"alertengine/app/platform/httpx"
+	"alertengine/app/rule"
 	"alertengine/app/twelvedata"
 )
 
@@ -96,6 +97,9 @@ func (b tickBody) tick() (Tick, error) {
 	}
 	if strings.ContainsRune(symbol, 0) {
 		return Tick{}, errors.New("symbol: must not contain a NUL character")
+	}
+	if len(symbol) > rule.MaxSymbolLen {
+		return Tick{}, fmt.Errorf("symbol: must be at most %d bytes", rule.MaxSymbolLen)
 	}
 	at, err := time.Parse(time.RFC3339Nano, *b.Timestamp)
 	if err != nil {

@@ -45,7 +45,7 @@ const (
 	loadErrorBytes = 200
 )
 
-var loadOps = []string{"gt", "gte", "lt", "lte", "crosses_above", "crosses_below"}
+var loadOps = rule.Operators()
 
 type loadConfig struct {
 	url                                 string

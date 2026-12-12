@@ -88,7 +88,7 @@
         "parameters": [{"$ref": "#/components/parameters/UserId"}],
         "responses": {
           "200": {
-            "description": "The rules as they were posted; the list is empty for a user with no rules, or an unknown user.",
+            "description": "The rules as posted, with symbols trimmed and de-duplicated; the list is empty for a user with no rules, or an unknown user.",
             "content": {
               "application/json": {
                 "schema": {
@@ -261,7 +261,7 @@
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/Stats"},
                 "example": {
-                  "stream": {"connected": true, "symbols": 12},
+                  "stream": {"connected": true, "symbols": 12, "waiting": 0},
                   "credits": {"limit": 610, "used_this_minute": 7, "per_minute": [{"minute": "2026-12-12T10:05:00.000Z", "used": 7}]},
                   "ticks_per_second": 3.2,
                   "rules": 41,
@@ -360,7 +360,7 @@
         }
       },
       "TooLarge": {
-        "description": "The request body is larger than the endpoint takes.",
+        "description": "The request body is larger than the endpoint takes: 1 MiB for rules, 16 MiB for /eval/ticks.",
         "content": {
           "application/json": {
             "schema": {"$ref": "#/components/schemas/Error"},
@@ -402,17 +402,15 @@
       },
       "RuleInput": {
         "type": "object",
-        "description": "A rule as posted. Its kind is not sent; the engine derives it. A rule with a 1day indicator or a field operand is a daily rule, evaluated on closed daily candles and open to backtest. Every other rule is a stream rule, evaluated on every tick of its symbols; a stream rule with only price and value operands is also backtested, on daily closes, but a stream rule with an intraday indicator cannot be backtested. Mixing a daily operand (a 1day indicator or a field) with an intraday indicator is a 400.",
+        "description": "A rule as posted. Its kind is not sent; the engine derives it. A rule with a 1day indicator or a field operand is a daily rule, evaluated on closed daily candles and open to backtest. Every other rule is a stream rule, evaluated on every tick of its symbols; a stream rule with only price and value operands is also backtested, on daily closes, but a stream rule with an intraday indicator cannot be backtested. Mixing a daily operand (a 1day indicator or a field) with an intraday indicator is a 400. Other top-level keys are ignored.",
         "required": ["symbols", "condition"],
-        "additionalProperties": false,
         "properties": {
           "name": {"type": "string", "description": "A label for people. Optional."},
           "symbols": {
             "type": "array",
             "minItems": 1,
-            "uniqueItems": true,
-            "items": {"type": "string", "minLength": 1},
-            "description": "The instruments the rule watches, for example EUR/USD, AAPL, BTC/USD, or EVAL:A for ticks posted to /eval/ticks. The rule is checked for each symbol on its own."
+            "items": {"type": "string", "minLength": 1, "maxLength": 128, "description": "At most 128 bytes; a longer symbol is refused with 400."},
+            "description": "The instruments the rule watches, for example EUR/USD, AAPL, BTC/USD, or EVAL:A for ticks posted to /eval/ticks. The rule is checked for each symbol on its own. Each symbol is trimmed and duplicates are dropped."
           },
           "condition": {"$ref": "#/components/schemas/Condition"}
         }
@@ -583,7 +581,7 @@
         "description": "One price of an EVAL: symbol.",
         "required": ["symbol", "price", "timestamp"],
         "properties": {
-          "symbol": {"type": "string", "pattern": "^EVAL:.+", "description": "Must start with EVAL: and have a name after it."},
+          "symbol": {"type": "string", "pattern": "^EVAL:.+", "maxLength": 128, "description": "Must start with EVAL: and have a name after it. At most 128 bytes; a longer symbol is refused with 400."},
           "price": {"type": "number"},
           "timestamp": {"type": "string", "format": "date-time", "description": "RFC 3339, years 1970 to 2200; for one symbol it must not be earlier than the previous tick."}
         }

@@ -20,6 +20,12 @@ import (
 // carries synthetic time (POST /eval/ticks) and says nothing about now.
 const maxSkew = 5 * time.Second
 
+// maxSymbols bounds the symbols whose last tick the engine keeps. A symbol
+// that a rule watches is always kept. Past the bound, a symbol that no rule
+// watches is not: POST /eval/ticks is public and must not grow the engine
+// for ever. Such a symbol loses only its order check across requests.
+const maxSymbols = 100_000
+
 // slowBatch is the processing time above which a batch is worth a warning.
 const slowBatch = 100 * time.Millisecond
 
@@ -71,6 +77,7 @@ type Service struct {
 	index        *rule.Index
 	active       map[stateKey]bool          // the (rule, symbol) pairs whose condition held at their last evaluation
 	symbols      map[string]*symbolState    // every symbol that has ticked and is still watched
+	symbolLimit  int                        // maxSymbols; a field so that a test can lower it
 	series       map[string]*symbolSeries   // candles and indicators, for the symbols whose rules read any
 	indicatorOps map[string][]*rule.Operand // the indicator operands of each rule that has any
 	loaded       bool                       // Load has run: a new indicator fetches its history at once
@@ -95,6 +102,7 @@ func NewService(logger *slog.Logger, db *sql.DB, index *rule.Index, alerts *aler
 		index:        index,
 		active:       make(map[stateKey]bool),
 		symbols:      make(map[string]*symbolState),
+		symbolLimit:  maxSymbols,
 		series:       make(map[string]*symbolSeries),
 		indicatorOps: make(map[string][]*rule.Operand),
 		failed:       make(chan struct{}),
@@ -252,6 +260,7 @@ func (s *Service) Process(ctx context.Context, ticks []Tick, older OlderPolicy) 
 	}
 
 	now := s.now().UnixNano()
+	detected := now // detection time of the alerts so far: see detectedAt
 	var fired []alert.Alert
 	changed := make(map[stateKey]bool)       // rule states this batch changed
 	touched := make(map[string]*symbolState) // symbols this batch ticked
@@ -262,6 +271,10 @@ func (s *Service) Process(ctx context.Context, ticks []Tick, older OlderPolicy) 
 		last := s.symbols[t.Symbol]
 		if last != nil && t.Time < last.Time {
 			continue // SkipOlder; a RejectOlder batch has none
+		}
+		rules := s.index.ForSymbol(t.Symbol)
+		if last == nil && len(rules) == 0 && len(s.symbols) >= s.symbolLimit {
+			continue // no rule watches it and the table is full: see maxSymbols
 		}
 		// Candles first: the tick that opens a new candle closes the one
 		// before it, and is evaluated with the indicators that include it.
@@ -277,7 +290,7 @@ func (s *Service) Process(ctx context.Context, ticks []Tick, older OlderPolicy) 
 			s.symbols[t.Symbol] = last
 		}
 
-		for _, r := range s.index.ForSymbol(t.Symbol) {
+		for _, r := range rules {
 			if ss != nil && s.waits(r, ss) {
 				continue
 			}
@@ -293,13 +306,16 @@ func (s *Service) Process(ctx context.Context, ticks []Tick, older OlderPolicy) 
 				changed[key] = active
 			}
 			if fire {
+				// Detection never runs backwards within a batch, so that its
+				// alerts list in the order they fired.
+				detected = max(detected, detectedAt(now, t.Time))
 				fired = append(fired, alert.Alert{
 					ID:          rand.Text(),
 					UserID:      r.UserID,
 					RuleID:      r.ID,
 					Symbol:      t.Symbol,
 					TriggeredAt: t.Time,
-					DetectedAt:  detectedAt(now, t.Time),
+					DetectedAt:  detected,
 					Values:      rule.Values(r.Root, src),
 				})
 			}

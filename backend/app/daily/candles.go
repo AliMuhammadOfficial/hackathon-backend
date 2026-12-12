@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -31,8 +32,11 @@ const (
 	intradayDatetime = "2006-01-02 15:04:05"
 )
 
-// chartIntervals are the intervals a chart can ask for, shortest first.
-var chartIntervals = []string{"1min", "5min", "15min", "30min", "1h", rule.DailyInterval}
+// chartIntervals are the intervals a chart can ask for, shortest first: the
+// stream intervals of the rules, then the daily one.
+var chartIntervals = append(slices.SortedFunc(maps.Keys(rule.StreamIntervals), func(a, b string) int {
+	return int(rule.StreamIntervals[a] - rule.StreamIntervals[b])
+}), rule.DailyInterval)
 
 // Candle is one candle of a chart. Time is a date for the daily interval and
 // an RFC 3339 instant in UTC for the others.
@@ -63,7 +67,8 @@ type chartCache struct {
 
 // get returns the candles for key, calling fetch only when no fresh answer is
 // cached and none is being fetched. A failed fetch is not cached.
-func (c *chartCache) get(ctx context.Context, key string, now time.Time, fetch func(context.Context) ([]Candle, error)) ([]Candle, error) {
+func (c *chartCache) get(ctx context.Context, key string, clock func() time.Time, fetch func(context.Context) ([]Candle, error)) ([]Candle, error) {
+	now := clock()
 	c.mu.Lock()
 	e, ok := c.entries[key]
 	if ok && !e.live(now) {
@@ -77,7 +82,7 @@ func (c *chartCache) get(ctx context.Context, key string, now time.Time, fetch f
 
 		// The fetch outlives this caller's cancellation: the others share it.
 		e.candles, e.err = fetch(context.WithoutCancel(ctx))
-		e.expires = now.Add(chartTTL)
+		e.expires = clock().Add(chartTTL) // after the fetch: it may have waited a minute for credits
 		c.mu.Lock()
 		if e.err != nil && c.entries[key] == e {
 			delete(c.entries, key)
@@ -134,7 +139,7 @@ func (s *Service) Candles(ctx context.Context, symbol, interval string, limit in
 	if twelvedata.IsEval(symbol) {
 		return []Candle{}, nil
 	}
-	rows, err := s.chart.get(ctx, symbol+"|"+interval, s.now(), func(ctx context.Context) ([]Candle, error) {
+	rows, err := s.chart.get(ctx, symbol+"|"+interval, s.now, func(ctx context.Context) ([]Candle, error) {
 		return s.fetchChart(ctx, symbol, interval)
 	})
 	if err != nil {

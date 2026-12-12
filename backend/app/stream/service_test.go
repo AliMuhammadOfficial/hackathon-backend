@@ -184,6 +184,7 @@ func TestBadTicksAreRefusedWithTheirIndex(t *testing.T) {
 		{"a year the engine cannot keep", `{"ticks":[{"symbol":"EVAL:A","price":1,"timestamp":"9999-01-01T00:00:00Z"}]}`, "ticks[0]: timestamp"},
 		{"a price that is a string", `{"ticks":[{"symbol":"EVAL:A","price":"1.2","timestamp":"2026-12-12T15:00:01Z"}]}`, "not valid JSON"},
 		{"a price beyond any market", `{"ticks":[{"symbol":"EVAL:A","price":1e300,"timestamp":"2026-12-12T15:00:01Z"}]}`, "ticks[0]: price"},
+		{"a symbol too long to keep", `{"ticks":[{"symbol":"EVAL:` + strings.Repeat("A", rule.MaxSymbolLen) + `","price":1,"timestamp":"2026-12-12T15:00:01Z"}]}`, "ticks[0]: symbol"},
 	}
 	for _, tt := range tests {
 		status, answer := e.post(tt.body)
@@ -381,6 +382,43 @@ func TestDetectedAt(t *testing.T) {
 		if got := detectedAt(now, now+int64(tt.ahead)); got != now+int64(tt.want) {
 			t.Errorf("%s: detected %v after the clock, want %v", tt.name, time.Duration(got-now), tt.want)
 		}
+	}
+}
+
+// The first tick is stamped just ahead of the clock and its alert is moved up
+// to it; the last is far ahead and would keep the clock. The alerts still
+// list in the order they fired.
+func TestAlertsOfABatchListInTheOrderTheyFired(t *testing.T) {
+	e := start(t, openDB(t))
+	e.service.now = func() time.Time { return time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC) }
+	id := e.rule("u", "EVAL:A", "gt", 5)
+	body := fmt.Sprintf(`{"ticks":[{"symbol":"EVAL:A","price":9,"timestamp":%q},{"symbol":"EVAL:A","price":1,"timestamp":%q},{"symbol":"EVAL:A","price":9,"timestamp":%q}]}`,
+		stamp(0), stamp(1), stamp(30))
+	if status, answer := e.post(body); status != http.StatusOK {
+		t.Fatalf("ticks: %d %v, want 200", status, answer)
+	}
+	e.wantAlerts("u", id, stamp(0), stamp(30))
+}
+
+// POST /eval/ticks is public, so the symbols that no rule watches must not
+// grow the engine without end.
+func TestSymbolsNoRuleWatchesAreBounded(t *testing.T) {
+	e := start(t, openDB(t))
+	e.service.symbolLimit = 2
+	e.ticks("EVAL:X", 5, 1)
+	e.ticks("EVAL:Y", 5, 1)
+	e.ticks("EVAL:Z", 5, 1) // the table is full: nothing is kept for Z
+	e.ticks("EVAL:Z", 0, 1) // so an earlier time is still in order for it
+	if status, _ := e.post(ticksBody("EVAL:X", 0, 1)); status != http.StatusBadRequest {
+		t.Errorf("an earlier tick of a symbol that is kept: %d, want 400", status)
+	}
+
+	// A symbol that a rule watches is kept whatever the table holds.
+	id := e.rule("u", "EVAL:W", "gt", 5)
+	e.ticks("EVAL:W", 0, 1, 9)
+	e.wantAlerts("u", id, stamp(1))
+	if status, _ := e.post(ticksBody("EVAL:W", 0, 1)); status != http.StatusBadRequest {
+		t.Errorf("an earlier tick of a watched symbol: %d, want 400", status)
 	}
 }
 

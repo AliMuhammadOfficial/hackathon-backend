@@ -125,13 +125,13 @@ func TestWSReadDecodesServerFrames(t *testing.T) {
 	if ev := read(); ev.Event != "price" || ev.Symbol != "BTC/USD" || ev.Price != 98000.5 || ev.Timestamp != 1765531200 {
 		t.Fatalf("price frame = %+v", ev)
 	}
-	if ev := read(); ev.Status != "ok" || len(ev.Success) != 1 || ev.Success[0].Symbol != "EUR/USD" || ev.Fails != nil {
+	if ev := read(); ev.Event != "subscribe-status" || ev.Fails != nil {
 		t.Fatalf("subscribe ok frame = %+v", ev)
 	}
-	if ev := read(); ev.Status != "error" || ev.Success != nil || len(ev.Fails) != 1 || ev.Fails[0].Symbol != "EUR/USD" {
+	if ev := read(); ev.Event != "subscribe-status" || len(ev.Fails) != 1 || ev.Fails[0].Symbol != "EUR/USD" {
 		t.Fatalf("subscribe error frame = %+v", ev)
 	}
-	if ev := read(); ev.Event != "heartbeat" || ev.Status != "ok" {
+	if ev := read(); ev.Event != "heartbeat" {
 		t.Fatalf("heartbeat frame = %+v", ev)
 	}
 }

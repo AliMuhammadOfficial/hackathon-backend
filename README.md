@@ -83,12 +83,12 @@ the same compose stack on a laptop. Each line says what the check was.
 
 | Level | State | Check |
 | --- | --- | --- |
-| 1 Daily data | passes, public | public evals at 13:53 UTC: validation 8/8, CRUD 5/5, daily 13/13 |
-| 2 Stream | passes, public | public evals at 13:53 UTC: stream 9/9 on live WebSocket prices; eval ticks with no token checked by our own script |
-| 3 Restart | passes on the laptop | `scripts/restart_check.sh`: restart 3/3 after `kill -9`. Not run on the public host: it kills the live backend |
+| 1 Daily data | passes, public | public evals at 14:23 UTC: validation 8/8, CRUD 5/5, daily 13/13 |
+| 2 Stream | passes, public | public evals at 14:23 UTC: stream 9/9 on live WebSocket prices; eval ticks with no token checked by our own script |
+| 3 Restart | passes, public | `scripts/restart_check.sh` on the public host at 14:11 UTC: restart 3/3 after `kill -9` of the live backend |
 | 4 Indicators on the stream | passes our own checks, public | see below; the public evals have no case for it |
 | 5 Stream at scale | passes our own check on the laptop | load test, see below |
-| 6 Fundamentals | passes, public | public evals at 13:53 UTC: fundamentals 3/3 |
+| 6 Fundamentals | passes, public | public evals at 14:23 UTC: fundamentals 3/3 |
 | 7 Instruments under load | not done | the credit gate, the `429` wait and the durable cache exist; a daily worker, batching and priorities do not |
 | 8 News and earnings | not done | earnings fields work through `field`; news rules do not exist |
 | 9 UI | built | see [Frontend](#frontend) |
